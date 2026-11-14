@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import 'home_screen.dart';
+import 'create_account_screen.dart';
+import 'login_screen.dart';
+import 'forgot_password_screen.dart';
 
 void main() {
   runApp(const MyApp());
@@ -18,7 +21,7 @@ class MyApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2F6FB3)),
         useMaterial3: true,
       ),
-      home: const HomeScreen(),
+      home: const ForgotPasswordScreen(),
     );
   }
 }
