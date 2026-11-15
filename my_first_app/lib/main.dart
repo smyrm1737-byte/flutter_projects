@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'home_screen.dart';
-import 'create_account_screen.dart';
 import 'login_screen.dart';
-import 'forgot_password_screen.dart';
-import 'sales_screen.dart';
-import 'purchases_screen.dart';
-import 'todays_report_screen.dart';
-import 'customers_suppliers_screen.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  await Supabase.initialize(
+    url: 'https://zvihhwwcaiwhurogcxzn.supabase.co',
+    anonKey: 'sb_publishable_5Chc-I8J_v3YuCWrFBtQLA_ebTdyJjR',
+  );
+
   runApp(const MyApp());
 }
 
