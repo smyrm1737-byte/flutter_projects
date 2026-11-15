@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'login_screen.dart';
+
 class CreateAccountScreen extends StatefulWidget {
   const CreateAccountScreen({super.key});
 
@@ -32,6 +34,10 @@ class _CreateAccountScreenState extends State<CreateAccountScreen> {
   void _onCreateAccount() {
     if (_formKey.currentState!.validate()) {
       // TODO: ربط Supabase Auth لاحقًا
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+      );
     }
   }
 

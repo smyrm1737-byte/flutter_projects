@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
+import 'customers_suppliers_screen.dart';
 import 'products_screen.dart';
+import 'purchases_screen.dart';
+import 'sales_screen.dart';
+import 'todays_report_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -53,6 +57,10 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
+  void _open(BuildContext context, Widget screen) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -74,15 +82,20 @@ class HomeScreen extends StatelessWidget {
           crossAxisSpacing: 12,
           children: [
             _tile(Icons.sell, 'Products', () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const ProductsScreen()),
-              );
+              _open(context, const ProductsScreen());
             }),
-            _tile(Icons.shopping_cart, 'Sales', () {}),
-            _tile(Icons.shopping_bag, 'Purchases', () {}),
-            _tile(Icons.analytics, "Today's Report", () {}),
-            _tile(Icons.group, 'Customers & Suppliers', () {}),
+            _tile(Icons.shopping_cart, 'Sales', () {
+              _open(context, const SalesScreen());
+            }),
+            _tile(Icons.shopping_bag, 'Purchases', () {
+              _open(context, const PurchasesScreen());
+            }),
+            _tile(Icons.analytics, "Today's Report", () {
+              _open(context, const TodaysReportScreen());
+            }),
+            _tile(Icons.group, 'Customers & Suppliers', () {
+              _open(context, const CustomersSuppliersScreen());
+            }),
           ],
         ),
       ),

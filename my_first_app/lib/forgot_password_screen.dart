@@ -40,9 +40,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         iconTheme: const IconThemeData(color: _titleBlue),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
-          onPressed: () {
-            // TODO: الرجوع لشاشة الدخول في خطوة الربط
-          },
+          onPressed: () => Navigator.pop(context),
         ),
         title: const Text(
           'Forgot Password',

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'forgot_password_screen.dart';
+import 'home_screen.dart';
+
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -36,6 +39,10 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _errorMessage = null);
     // TODO: ربط Supabase Auth لاحقًا
     // لو البيانات غلط هتظهر: 'البريد الإلكتروني أو كلمة المرور غير صحيحة'
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const HomeScreen()),
+    );
   }
 
   InputDecoration _decoration(String label, {Widget? suffix}) {
@@ -185,7 +192,12 @@ class _LoginScreenState extends State<LoginScreen> {
                       const SizedBox(height: 12),
                       TextButton(
                         onPressed: () {
-                          // TODO: فتح شاشة Forgot Password في خطوة الربط
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const ForgotPasswordScreen(),
+                            ),
+                          );
                         },
                         child: const Text(
                           'Forgot password',

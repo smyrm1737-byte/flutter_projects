@@ -25,7 +25,7 @@ class MyApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2F6FB3)),
         useMaterial3: true,
       ),
-      home: const CustomersSuppliersScreen(),
+      home: const LoginScreen(),
     );
   }
 }
