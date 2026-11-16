@@ -1,13 +1,24 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 class Product {
+  final String id;
   final String name;
   final String category;
   final int price;
   final int stock;
   final int alertAt;
+  final int buyPrice;
 
-  const Product(this.name, this.category, this.price, this.stock, this.alertAt);
+  const Product(
+    this.name,
+    this.category,
+    this.price,
+    this.stock,
+    this.alertAt, {
+    this.id = '',
+    this.buyPrice = 0,
+  });
 }
 
 const sampleProducts = [
@@ -31,7 +42,55 @@ class _ProductsScreenState extends State<ProductsScreen> {
   static const Color _dark = Color(0xFF1E4E8C);
   static const Color _bg = Color(0xFFF3F7FC);
 
-  final List<Product> _products = List.of(sampleProducts);
+  final _client = Supabase.instance.client;
+  List<Product> _products = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProducts();
+  }
+
+  void _showError() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('حصلت مشكلة. تأكد من الاتصال بالإنترنت'),
+        backgroundColor: Color(0xFFDC2626),
+      ),
+    );
+  }
+
+  Future<void> _loadProducts() async {
+    setState(() => _loading = true);
+    try {
+      final rows = await _client
+          .from('products')
+          .select()
+          .eq('is_deleted', false)
+          .order('created_at');
+      final list = <Product>[];
+      for (final r in rows) {
+        list.add(
+          Product(
+            r['name'] as String,
+            r['category'] as String,
+            (r['sell_price'] as num).toInt(),
+            (r['stock'] as num).toInt(),
+            (r['low_stock_limit'] as num).toInt(),
+            id: r['id'] as String,
+            buyPrice: (r['buy_price'] as num).toInt(),
+          ),
+        );
+      }
+      if (mounted) setState(() => _products = list);
+    } catch (e) {
+      _showError();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
 
   String _fmt(int n) => n.toString().replaceAllMapped(
     RegExp(r'(\d)(?=(\d{3})+$)'),
@@ -48,30 +107,54 @@ class _ProductsScreenState extends State<ProductsScreen> {
       context: context,
       builder: (_) => const _ProductFormDialog(),
     );
-    if (result != null && mounted) {
-      // TODO: حفظ المنتج في Supabase لاحقًا
-      setState(() => _products.add(result));
+    if (result == null || !mounted) return;
+    try {
+      await _client.from('products').insert({
+        'name': result.name,
+        'category': result.category,
+        'sell_price': result.price,
+        'buy_price': result.buyPrice,
+        'stock': result.stock,
+        'low_stock_limit': result.alertAt,
+      });
+      await _loadProducts();
+    } catch (e) {
+      _showError();
     }
   }
 
   Future<void> _editProduct(int index) async {
+    final old = _products[index];
     final result = await showDialog<Product>(
       context: context,
-      builder: (_) => _ProductFormDialog(existing: _products[index]),
+      builder: (_) => _ProductFormDialog(existing: old),
     );
-    if (result != null && mounted) {
-      // TODO: تعديل المنتج في Supabase لاحقًا
-      setState(() => _products[index] = result);
+    if (result == null || !mounted) return;
+    try {
+      await _client
+          .from('products')
+          .update({
+            'name': result.name,
+            'category': result.category,
+            'sell_price': result.price,
+            'buy_price': result.buyPrice,
+            'stock': result.stock,
+            'low_stock_limit': result.alertAt,
+          })
+          .eq('id', old.id);
+      await _loadProducts();
+    } catch (e) {
+      _showError();
     }
   }
 
   Future<void> _confirmDelete(int index) async {
-    final name = _products[index].name;
+    final product = _products[index];
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Product'),
-        content: Text('Are you sure you want to delete "$name"?'),
+        content: Text('Are you sure you want to delete "${product.name}"?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -87,9 +170,15 @@ class _ProductsScreenState extends State<ProductsScreen> {
         ],
       ),
     );
-    if (ok == true && mounted) {
-      // TODO: حذف المنتج من Supabase لاحقًا
-      setState(() => _products.removeAt(index));
+    if (ok != true || !mounted) return;
+    try {
+      await _client
+          .from('products')
+          .update({'is_deleted': true})
+          .eq('id', product.id);
+      await _loadProducts();
+    } catch (e) {
+      _showError();
     }
   }
 
@@ -204,51 +293,53 @@ class _ProductsScreenState extends State<ProductsScreen> {
           style: TextStyle(color: _primary, fontWeight: FontWeight.w600),
         ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Row(
-            children: [
-              const Text(
-                'CATALOG INVENTORY',
-                style: TextStyle(
-                  color: Color(0xFF6B7280),
-                  fontWeight: FontWeight.w500,
-                  letterSpacing: 0.5,
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      'CATALOG INVENTORY',
+                      style: TextStyle(
+                        color: Color(0xFF6B7280),
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFD3E4FF),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        '${_products.length} Items',
+                        style: const TextStyle(color: _dark, fontSize: 12),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFD3E4FF),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  '${_products.length} Items',
-                  style: const TextStyle(color: _dark, fontSize: 12),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (_products.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 48),
-              child: Center(
-                child: Text(
-                  'No products yet. Tap Add Product to start.',
-                  style: TextStyle(color: Color(0xFF6B7280)),
-                ),
-              ),
+                const SizedBox(height: 12),
+                if (_products.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 48),
+                    child: Center(
+                      child: Text(
+                        'No products yet. Tap Add Product to start.',
+                        style: TextStyle(color: Color(0xFF6B7280)),
+                      ),
+                    ),
+                  ),
+                for (int i = 0; i < _products.length; i++) _productCard(i),
+                const SizedBox(height: 80),
+              ],
             ),
-          for (int i = 0; i < _products.length; i++) _productCard(i),
-          const SizedBox(height: 80),
-        ],
-      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _addProduct,
         backgroundColor: _primary,
@@ -276,6 +367,7 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _name;
   late final TextEditingController _price;
+  late final TextEditingController _buyPrice;
   late final TextEditingController _stock;
   late final TextEditingController _alert;
   late String _category;
@@ -286,6 +378,7 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
     final p = widget.existing;
     _name = TextEditingController(text: p?.name ?? '');
     _price = TextEditingController(text: p?.price.toString() ?? '');
+    _buyPrice = TextEditingController(text: p?.buyPrice.toString() ?? '');
     _stock = TextEditingController(text: p?.stock.toString() ?? '');
     _alert = TextEditingController(text: (p?.alertAt ?? 5).toString());
     _category = p?.category ?? _categories.first;
@@ -295,6 +388,7 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
   void dispose() {
     _name.dispose();
     _price.dispose();
+    _buyPrice.dispose();
     _stock.dispose();
     _alert.dispose();
     super.dispose();
@@ -326,6 +420,8 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
         int.parse(_price.text.trim()),
         int.parse(_stock.text.trim()),
         int.parse(_alert.text.trim()),
+        id: widget.existing?.id ?? '',
+        buyPrice: int.parse(_buyPrice.text.trim()),
       ),
     );
   }
@@ -372,6 +468,13 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
                 keyboardType: TextInputType.number,
                 decoration: _decoration('Price (EGP)'),
                 validator: (v) => _numberValidator(v, allowZero: false),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _buyPrice,
+                keyboardType: TextInputType.number,
+                decoration: _decoration('Buy price (EGP)'),
+                validator: _numberValidator,
               ),
               const SizedBox(height: 16),
               TextFormField(
