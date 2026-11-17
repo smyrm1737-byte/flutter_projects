@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 const Color _primary = Color(0xFF015699);
 const Color _fabColor = Color(0xFF2F6FB3);
@@ -11,12 +12,21 @@ const Color _textGrey = Color(0xFF414750);
 const Color _outline = Color(0xFF727782);
 const Color _error = Color(0xFFDC2626);
 
-// TODO: تُستبدل ببيانات Supabase
 class _Contact {
+  final String id;
   final String name;
   final String phone;
   final String notes;
-  const _Contact(this.name, this.phone, this.notes);
+  const _Contact(this.id, this.name, this.phone, this.notes);
+
+  factory _Contact.fromRow(Map<String, dynamic> r) {
+    return _Contact(
+      r['id'].toString(),
+      (r['name'] ?? '').toString(),
+      (r['phone'] ?? '').toString(),
+      (r['notes'] ?? '').toString(),
+    );
+  }
 }
 
 class CustomersSuppliersScreen extends StatefulWidget {
@@ -31,12 +41,62 @@ class _CustomersSuppliersScreenState extends State<CustomersSuppliersScreen> {
   int _tab = 0; // 0 = عملاء، 1 = موردين
   final List<_Contact> _customers = [];
   final List<_Contact> _suppliers = [];
+  bool _loading = true;
+
+  SupabaseClient get _client => Supabase.instance.client;
 
   List<_Contact> get _current => _tab == 0 ? _customers : _suppliers;
   String get _singular => _tab == 0 ? 'Customer' : 'Supplier';
+  String get _table => _tab == 0 ? 'customers' : 'suppliers';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAll();
+  }
+
+  void _showError() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        backgroundColor: _error,
+        content: Text('حصلت مشكلة. تأكد من الاتصال بالإنترنت'),
+      ),
+    );
+  }
+
+  Future<void> _loadAll() async {
+    setState(() => _loading = true);
+    try {
+      final c = await _client.from('customers').select().order('created_at');
+      final s = await _client.from('suppliers').select().order('created_at');
+      if (!mounted) return;
+      setState(() {
+        _customers
+          ..clear()
+          ..addAll(
+            (c as List).map(
+              (r) => _Contact.fromRow(Map<String, dynamic>.from(r)),
+            ),
+          );
+        _suppliers
+          ..clear()
+          ..addAll(
+            (s as List).map(
+              (r) => _Contact.fromRow(Map<String, dynamic>.from(r)),
+            ),
+          );
+      });
+    } catch (_) {
+      _showError();
+    }
+    if (mounted) setState(() => _loading = false);
+  }
 
   Future<void> _openForm({int? index}) async {
-    final existing = index == null ? null : _current[index];
+    final table = _table;
+    final list = _current;
+    final existing = index == null ? null : list[index];
     final result = await showDialog<_Contact>(
       context: context,
       builder: (_) => _ContactDialog(
@@ -45,17 +105,39 @@ class _CustomersSuppliersScreenState extends State<CustomersSuppliersScreen> {
       ),
     );
     if (result == null) return;
-    // TODO: حفظ في Supabase
-    setState(() {
-      if (index == null) {
-        _current.add(result);
+
+    final data = {
+      'name': result.name,
+      'phone': result.phone,
+      'notes': result.notes,
+    };
+
+    try {
+      if (existing == null) {
+        final row = await _client.from(table).insert(data).select().single();
+        if (!mounted) return;
+        setState(() => list.add(_Contact.fromRow(row)));
       } else {
-        _current[index] = result;
+        await _client.from(table).update(data).eq('id', existing.id);
+        if (!mounted) return;
+        setState(
+          () => list[index!] = _Contact(
+            existing.id,
+            result.name,
+            result.phone,
+            result.notes,
+          ),
+        );
       }
-    });
+    } catch (_) {
+      _showError();
+    }
   }
 
   Future<void> _confirmDelete(int index) async {
+    final table = _table;
+    final list = _current;
+    final item = list[index];
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
@@ -65,9 +147,7 @@ class _CustomersSuppliersScreenState extends State<CustomersSuppliersScreen> {
           'Delete $_singular',
           style: const TextStyle(color: _primary, fontWeight: FontWeight.w600),
         ),
-        content: Text(
-          'Are you sure you want to delete ${_current[index].name}?',
-        ),
+        content: Text('Are you sure you want to delete ${item.name}?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -85,8 +165,13 @@ class _CustomersSuppliersScreenState extends State<CustomersSuppliersScreen> {
       ),
     );
     if (ok == true) {
-      // TODO: حذف من Supabase
-      setState(() => _current.removeAt(index));
+      try {
+        await _client.from(table).delete().eq('id', item.id);
+        if (!mounted) return;
+        setState(() => list.removeWhere((c) => c.id == item.id));
+      } catch (_) {
+        _showError();
+      }
     }
   }
 
@@ -129,7 +214,11 @@ class _CustomersSuppliersScreenState extends State<CustomersSuppliersScreen> {
               ),
             ),
           ),
-          Expanded(child: _current.isEmpty ? _emptyState() : _buildList()),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : (_current.isEmpty ? _emptyState() : _buildList()),
+          ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
@@ -371,7 +460,12 @@ class _ContactDialogState extends State<_ContactDialog> {
     }
     Navigator.pop(
       context,
-      _Contact(_name.text.trim(), _phone.text.trim(), _notes.text.trim()),
+      _Contact(
+        widget.existing?.id ?? '',
+        _name.text.trim(),
+        _phone.text.trim(),
+        _notes.text.trim(),
+      ),
     );
   }
 

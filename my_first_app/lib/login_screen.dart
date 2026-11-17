@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'create_account_screen.dart';
 import 'forgot_password_screen.dart';
 import 'home_screen.dart';
 
@@ -235,6 +236,20 @@ class _LoginScreenState extends State<LoginScreen> {
                         },
                         child: const Text(
                           'Forgot password',
+                          style: TextStyle(color: _primary),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const CreateAccountScreen(),
+                            ),
+                          );
+                        },
+                        child: const Text(
+                          "Don't have an account? Create Account",
                           style: TextStyle(color: _primary),
                         ),
                       ),
