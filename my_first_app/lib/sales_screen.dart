@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 const Color _primary = Color(0xFF015699);
 const Color _bg = Color(0xFFF6FAFF);
@@ -10,12 +11,12 @@ const Color _textGrey = Color(0xFF414750);
 const Color _outline = Color(0xFF727782);
 const Color _error = Color(0xFFDC2626);
 
-// بيانات تجريبية (TODO: تُستبدل ببيانات Supabase)
 class _Product {
+  final String id;
   final String name;
   final int price;
   final int stock;
-  const _Product(this.name, this.price, this.stock);
+  const _Product(this.id, this.name, this.price, this.stock);
 }
 
 class _InvoiceLine {
@@ -23,14 +24,6 @@ class _InvoiceLine {
   int qty;
   _InvoiceLine(this.product, this.qty);
 }
-
-const List<_Product> _demoProducts = [
-  _Product('Denim Jacket', 1250, 5),
-  _Product('Leather Jacket', 2400, 3),
-  _Product('Cotton T-Shirt', 280, 12),
-  _Product('Polo T-Shirt', 350, 0),
-  _Product('Running Shoes', 1100, 4),
-];
 
 String _money(int v) {
   final s = v.toString();
@@ -69,6 +62,11 @@ class SalesScreen extends StatefulWidget {
 }
 
 class _SalesScreenState extends State<SalesScreen> {
+  List<_Product> _products = [];
+  bool _loading = true;
+  bool _loadError = false;
+  bool _saving = false;
+
   _Product? _selected;
   final TextEditingController _qtyController = TextEditingController(text: '1');
   final List<_InvoiceLine> _lines = [];
@@ -78,9 +76,58 @@ class _SalesScreenState extends State<SalesScreen> {
   int get _total => _lines.fold(0, (sum, l) => sum + l.product.price * l.qty);
 
   @override
+  void initState() {
+    super.initState();
+    _loadProducts();
+  }
+
+  @override
   void dispose() {
     _qtyController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadProducts({bool showSpinner = true}) async {
+    if (showSpinner) {
+      setState(() {
+        _loading = true;
+        _loadError = false;
+      });
+    }
+    try {
+      final rows = await Supabase.instance.client
+          .from('products')
+          .select()
+          .eq('is_deleted', false)
+          .order('created_at');
+      final list = rows
+          .map<_Product>(
+            (r) => _Product(
+              r['id'] as String,
+              r['name'] as String,
+              (r['sell_price'] as num).round(),
+              (r['stock'] as num).toInt(),
+            ),
+          )
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _products = list;
+        _selected = null;
+        _loading = false;
+        _loadError = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadError = true;
+      });
+    }
+  }
+
+  void _showMessage(String text) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   void _changeQty(int delta) {
@@ -103,7 +150,7 @@ class _SalesScreenState extends State<SalesScreen> {
       setState(() => _errorText = '${p.name} is out of stock.');
       return;
     }
-    final index = _lines.indexWhere((l) => l.product == p);
+    final index = _lines.indexWhere((l) => l.product.id == p.id);
     final already = index == -1 ? 0 : _lines[index].qty;
     final left = p.stock - already;
     if (qty > left) {
@@ -126,28 +173,61 @@ class _SalesScreenState extends State<SalesScreen> {
     });
   }
 
-  void _saveInvoice() {
+  Future<void> _saveInvoice() async {
+    if (_saving) return;
     if (_lines.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Add at least one item first.')),
-      );
+      _showMessage('Add at least one item first.');
       return;
     }
-    // TODO: حفظ الفاتورة وإنقاص المخزون في Supabase (عملية واحدة)
-    setState(() => _lines.clear());
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('Invoice saved.')));
+    setState(() => _saving = true);
+    try {
+      final items = _lines
+          .map((l) => {'product_id': l.product.id, 'quantity': l.qty})
+          .toList();
+      await Supabase.instance.client.rpc(
+        'save_invoice',
+        params: {'items': items},
+      );
+      if (!mounted) return;
+      setState(() {
+        _lines.clear();
+        _saving = false;
+      });
+      _showMessage('Invoice saved.');
+      await _loadProducts(showSpinner: false);
+    } on PostgrestException catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _showMessage('Could not save: ${e.message}');
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _showMessage('حصلت مشكلة. تأكد من الاتصال بالإنترنت');
+    }
   }
 
   Future<void> _openReturn() async {
-    final done = await showDialog<bool>(
+    final result = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (_) => const _ReturnDialog(),
+      builder: (_) => _ReturnDialog(products: _products),
     );
-    if (done == true && mounted) {
-      // TODO: زيادة المخزون وخصم القيمة من مبيعات اليوم في Supabase
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Return recorded.')));
+    if (result == null || !mounted) return;
+    final product = result['product'] as _Product;
+    final qty = result['qty'] as int;
+    try {
+      await Supabase.instance.client.rpc(
+        'save_return',
+        params: {'p_product_id': product.id, 'p_quantity': qty},
+      );
+      if (!mounted) return;
+      _showMessage('Return recorded.');
+      await _loadProducts(showSpinner: false);
+    } on PostgrestException catch (e) {
+      if (!mounted) return;
+      _showMessage('Could not save: ${e.message}');
+    } catch (_) {
+      if (!mounted) return;
+      _showMessage('حصلت مشكلة. تأكد من الاتصال بالإنترنت');
     }
   }
 
@@ -175,7 +255,7 @@ class _SalesScreenState extends State<SalesScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: TextButton.icon(
-              onPressed: _openReturn,
+              onPressed: (_loading || _loadError) ? null : _openReturn,
               style: TextButton.styleFrom(
                 backgroundColor: const Color(0xFFEAEEF3),
                 foregroundColor: _primary,
@@ -194,17 +274,48 @@ class _SalesScreenState extends State<SalesScreen> {
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator(color: _primary))
+          : _loadError
+          ? _buildLoadError()
+          : SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              child: Column(
+                children: [
+                  _buildAddItemCard(),
+                  const SizedBox(height: 16),
+                  _buildInvoiceCard(),
+                ],
+              ),
+            ),
+      bottomNavigationBar: _buildBottomBar(),
+    );
+  }
+
+  Widget _buildLoadError() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            _buildAddItemCard(),
-            const SizedBox(height: 16),
-            _buildInvoiceCard(),
+            const Text(
+              'حصلت مشكلة. تأكد من الاتصال بالإنترنت',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: _error, fontSize: 14),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: _loadProducts,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _primary,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Retry'),
+            ),
           ],
         ),
       ),
-      bottomNavigationBar: _buildBottomBar(),
     );
   }
 
@@ -271,10 +382,12 @@ class _SalesScreenState extends State<SalesScreen> {
               child: DropdownButton<_Product>(
                 isExpanded: true,
                 value: _selected,
-                hint: const Text('Select a product...'),
+                hint: Text(
+                  _products.isEmpty ? 'No products yet' : 'Select a product...',
+                ),
                 icon: const Icon(Icons.expand_more, color: _textGrey),
                 borderRadius: BorderRadius.circular(12),
-                items: _demoProducts
+                items: _products
                     .map(
                       (p) => DropdownMenuItem<_Product>(
                         value: p,
@@ -642,7 +755,7 @@ class _SalesScreenState extends State<SalesScreen> {
               width: double.infinity,
               height: 48,
               child: ElevatedButton.icon(
-                onPressed: _saveInvoice,
+                onPressed: _saving ? null : _saveInvoice,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: _primary,
                   foregroundColor: Colors.white,
@@ -650,7 +763,16 @@ class _SalesScreenState extends State<SalesScreen> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-                icon: const Icon(Icons.check_circle_outline, size: 20),
+                icon: _saving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.check_circle_outline, size: 20),
                 label: const Text(
                   'Save Invoice',
                   style: TextStyle(fontWeight: FontWeight.w600),
@@ -666,7 +788,8 @@ class _SalesScreenState extends State<SalesScreen> {
 
 // نافذة المرتجع (داخل شاشة البيع)
 class _ReturnDialog extends StatefulWidget {
-  const _ReturnDialog();
+  final List<_Product> products;
+  const _ReturnDialog({required this.products});
 
   @override
   State<_ReturnDialog> createState() => _ReturnDialogState();
@@ -693,7 +816,7 @@ class _ReturnDialogState extends State<_ReturnDialog> {
       setState(() => _errorText = 'Quantity must be greater than zero.');
       return;
     }
-    Navigator.pop(context, true);
+    Navigator.pop(context, {'product': _product, 'qty': qty});
   }
 
   @override
@@ -722,7 +845,7 @@ class _ReturnDialogState extends State<_ReturnDialog> {
                 value: _product,
                 hint: const Text('Select a product...'),
                 borderRadius: BorderRadius.circular(12),
-                items: _demoProducts
+                items: widget.products
                     .map(
                       (p) => DropdownMenuItem<_Product>(
                         value: p,
@@ -764,7 +887,7 @@ class _ReturnDialogState extends State<_ReturnDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context, false),
+          onPressed: () => Navigator.pop(context),
           child: const Text('Cancel', style: TextStyle(color: _textGrey)),
         ),
         ElevatedButton(
