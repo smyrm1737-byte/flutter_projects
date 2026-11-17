@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 const Color _primary = Color(0xFF015699);
 const Color _primaryContainer = Color(0xFF2F6FB3);
@@ -11,20 +12,12 @@ const Color _textGrey = Color(0xFF414750);
 const Color _outline = Color(0xFF727782);
 const Color _error = Color(0xFFDC2626);
 
-// بيانات تجريبية (TODO: تُستبدل ببيانات Supabase)
 class _Product {
+  final String id;
   final String name;
   final int stock;
-  const _Product(this.name, this.stock);
+  const _Product(this.id, this.name, this.stock);
 }
-
-const List<_Product> _demoProducts = [
-  _Product('Denim Jacket', 5),
-  _Product('Leather Jacket', 3),
-  _Product('Cotton T-Shirt', 12),
-  _Product('Polo T-Shirt', 0),
-  _Product('Running Shoes', 4),
-];
 
 String _fmt(double v) {
   final whole = v == v.roundToDouble();
@@ -65,6 +58,11 @@ class PurchasesScreen extends StatefulWidget {
 }
 
 class _PurchasesScreenState extends State<PurchasesScreen> {
+  List<_Product> _products = [];
+  bool _loading = true;
+  bool _loadError = false;
+  bool _saving = false;
+
   _Product? _selected;
   final TextEditingController _qtyController = TextEditingController();
   final TextEditingController _priceController = TextEditingController();
@@ -75,14 +73,64 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
   double get _total => _qty * _price;
 
   @override
+  void initState() {
+    super.initState();
+    _loadProducts();
+  }
+
+  @override
   void dispose() {
     _qtyController.dispose();
     _priceController.dispose();
     super.dispose();
   }
 
-  void _save() {
-    if (_selected == null) {
+  Future<void> _loadProducts({bool showSpinner = true}) async {
+    if (showSpinner) {
+      setState(() {
+        _loading = true;
+        _loadError = false;
+      });
+    }
+    try {
+      final rows = await Supabase.instance.client
+          .from('products')
+          .select()
+          .eq('is_deleted', false)
+          .order('created_at');
+      final list = rows
+          .map<_Product>(
+            (r) => _Product(
+              r['id'] as String,
+              r['name'] as String,
+              (r['stock'] as num).toInt(),
+            ),
+          )
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _products = list;
+        _selected = null;
+        _loading = false;
+        _loadError = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadError = true;
+      });
+    }
+  }
+
+  void _showMessage(String text) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final p = _selected;
+    if (p == null) {
       setState(() => _errorText = 'Select a product first.');
       return;
     }
@@ -94,15 +142,34 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
       setState(() => _errorText = 'Purchase price must be greater than zero.');
       return;
     }
-    // TODO: حفظ التوريد في Supabase، وزيادة المخزون، وتحديث سعر الشراء للصنف
-    setState(() {
-      _selected = null;
-      _qtyController.clear();
-      _priceController.clear();
-      _errorText = null;
-    });
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('Purchase saved.')));
+    setState(() => _saving = true);
+    try {
+      await Supabase.instance.client.rpc(
+        'save_purchase',
+        params: {
+          'p_product_id': p.id,
+          'p_quantity': _qty,
+          'p_buy_price': _price,
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _qtyController.clear();
+        _priceController.clear();
+        _errorText = null;
+        _saving = false;
+      });
+      _showMessage('Purchase saved.');
+      await _loadProducts(showSpinner: false);
+    } on PostgrestException catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _showMessage('Could not save: ${e.message}');
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _showMessage('حصلت مشكلة. تأكد من الاتصال بالإنترنت');
+    }
   }
 
   @override
@@ -126,13 +193,44 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
           ),
         ),
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator(color: _primary))
+          : _loadError
+          ? _buildLoadError()
+          : SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              child: Column(
+                children: [
+                  _buildStatusRow(),
+                  const SizedBox(height: 8),
+                  _buildFormCard(),
+                ],
+              ),
+            ),
+    );
+  }
+
+  Widget _buildLoadError() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            _buildStatusRow(),
-            const SizedBox(height: 8),
-            _buildFormCard(),
+            const Text(
+              'حصلت مشكلة. تأكد من الاتصال بالإنترنت',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: _error, fontSize: 14),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: _loadProducts,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _primary,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Retry'),
+            ),
           ],
         ),
       ),
@@ -253,10 +351,12 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
               child: DropdownButton<_Product>(
                 isExpanded: true,
                 value: _selected,
-                hint: const Text('Select a product...'),
+                hint: Text(
+                  _products.isEmpty ? 'No products yet' : 'Select a product...',
+                ),
                 icon: const Icon(Icons.expand_more, color: _outline),
                 borderRadius: BorderRadius.circular(12),
-                items: _demoProducts
+                items: _products
                     .map(
                       (p) => DropdownMenuItem<_Product>(
                         value: p,
@@ -436,7 +536,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
             width: double.infinity,
             height: 52,
             child: ElevatedButton.icon(
-              onPressed: _save,
+              onPressed: _saving ? null : _save,
               style: ElevatedButton.styleFrom(
                 backgroundColor: _primaryContainer,
                 foregroundColor: Colors.white,
@@ -444,7 +544,16 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                   borderRadius: BorderRadius.circular(12),
                 ),
               ),
-              icon: const Icon(Icons.check_circle_outline, size: 20),
+              icon: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.check_circle_outline, size: 20),
               label: const Text(
                 'Save Purchase',
                 style: TextStyle(fontWeight: FontWeight.w700),
